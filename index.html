@@ -34,10 +34,10 @@
       <p class="sub">Por favor suba aquí la carta de cambio de contraventor de este comparendo. Es lo único que se requiere.</p>
       <div class="campo">Comparendo</div><div class="val" id="comp">—</div>
       <div id="placaBox" style="display:none"><div class="campo">Placa</div><div class="val" id="placa">—</div></div>
-      <input type="file" id="archivo" accept=".pdf,.jpg,.jpeg,.png">
+      <input type="file" id="archivo" accept=".pdf,.jpg,.jpeg,.png" multiple>
       <button class="btn" id="btn" onclick="enviar()">Enviar carta</button>
       <div class="msg" id="msg"></div>
-      <div class="nota">Formatos aceptados: PDF o imagen (JPG/PNG). Tamaño máximo: 3 MB.</div>
+      <div class="nota">Puede subir <b>uno o varios</b> archivos (PDF o imagen JPG/PNG). Tamaño total máximo: 3 MB.</div>
     </div>
   </div>
 <script>
@@ -49,26 +49,32 @@
 
   function setMsg(t, err){ var m=document.getElementById('msg'); m.textContent=t; m.className='msg '+(err?'err':'ok'); }
 
+  function leerArchivo(f){
+    return new Promise(function(resolve, reject){
+      var reader = new FileReader();
+      reader.onload = function(){ resolve({ filename: f.name, mime: f.type, contentBase64: String(reader.result).split(',')[1] }); };
+      reader.onerror = function(){ reject(new Error('No se pudo leer ' + f.name)); };
+      reader.readAsDataURL(f);
+    });
+  }
+
   function enviar(){
     var inp = document.getElementById('archivo');
-    if(!inp.files || !inp.files[0]){ setMsg('Elija un archivo primero.', true); return; }
-    var f = inp.files[0];
-    if(f.size > 3*1024*1024){ setMsg('El archivo supera 3 MB. Comprímalo e inténtelo de nuevo.', true); return; }
+    if(!inp.files || inp.files.length === 0){ setMsg('Elija al menos un archivo.', true); return; }
+    var total = 0; for (var i=0;i<inp.files.length;i++) total += inp.files[i].size;
+    if(total > 3*1024*1024){ setMsg('Los archivos juntos superan 3 MB. Suba menos o comprímalos.', true); return; }
     var btn = document.getElementById('btn'); btn.disabled = true; setMsg('Enviando…', false);
-    var reader = new FileReader();
-    reader.onload = function(){
-      var b64 = String(reader.result).split(',')[1];
-      fetch('/api/enviar', {
+    Promise.all(Array.prototype.map.call(inp.files, leerArchivo)).then(function(archivos){
+      return fetch('/api/enviar', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ comparendo: COMP, placa: PLACA, filename: f.name, mime: f.type, contentBase64: b64 })
-      }).then(function(r){ return r.json().then(function(j){ return {ok:r.ok, j:j}; }); })
-        .then(function(res){
-          if(res.ok && res.j && res.j.ok){ setMsg('✅ Carta enviada. ¡Gracias! Ya puede cerrar esta página.', false); }
-          else { setMsg('No se pudo enviar: '+((res.j&&res.j.error)||'error'), true); btn.disabled=false; }
-        })
-        .catch(function(e){ setMsg('Error de conexión: '+e.message, true); btn.disabled=false; });
-    };
-    reader.readAsDataURL(f);
+        body: JSON.stringify({ comparendo: COMP, placa: PLACA, archivos: archivos })
+      });
+    }).then(function(r){ return r.json().then(function(j){ return {ok:r.ok, j:j}; }); })
+      .then(function(res){
+        if(res.ok && res.j && res.j.ok){ setMsg('✅ Enviado. ¡Gracias! Ya puede cerrar esta página.', false); }
+        else { setMsg('No se pudo enviar: '+((res.j&&res.j.error)||'error'), true); btn.disabled=false; }
+      })
+      .catch(function(e){ setMsg('Error de conexión: '+e.message, true); btn.disabled=false; });
   }
 </script>
 </body>
