@@ -12,10 +12,13 @@ module.exports = async (req, res) => {
     var body = req.body || {};
     var comparendo = String(body.comparendo || '').trim();
     var placa = String(body.placa || '').trim();
-    var filename = String(body.filename || '').trim();
-    var contentBase64 = body.contentBase64;
 
-    if (!contentBase64) { res.status(400).json({ error: 'Falta el archivo.' }); return; }
+    // Acepta varios archivos (body.archivos) o uno solo (compatibilidad con body.contentBase64).
+    var archivos = Array.isArray(body.archivos) ? body.archivos : null;
+    if (!archivos && body.contentBase64) {
+      archivos = [{ filename: body.filename, contentBase64: body.contentBase64 }];
+    }
+    if (!archivos || archivos.length === 0) { res.status(400).json({ error: 'Falta el archivo.' }); return; }
 
     var apiKey = process.env.RESEND_API_KEY;
     var to = process.env.MAIL_TO;
@@ -27,15 +30,21 @@ module.exports = async (req, res) => {
 
     var comp = comparendo || 'sin-numero';
     var asunto = 'Carta de cambio de contraventor — Comparendo ' + comp + (placa ? ' — Placa ' + placa : '');
-    var safeName = filename || ('carta-' + comp + '.pdf');
+
+    var attachments = archivos.map(function (a, i) {
+      return {
+        filename: (a.filename && String(a.filename).trim()) || ('carta-' + comp + '-' + (i + 1) + '.pdf'),
+        content: a.contentBase64
+      };
+    });
+    var listaArchivos = attachments.map(function (a) { return '<li>' + a.filename + '</li>'; }).join('');
     var html =
-      '<p>El renting subió la <b>carta de cambio de contraventor</b> desde la página de Kikes.</p>' +
+      '<p>El renting subió ' + (attachments.length > 1 ? (attachments.length + ' archivos') : 'la <b>carta de cambio de contraventor</b>') + ' desde la página de Kikes.</p>' +
       '<ul>' +
       '<li><b>Comparendo:</b> ' + comp + '</li>' +
       (placa ? '<li><b>Placa:</b> ' + placa + '</li>' : '') +
-      '<li><b>Archivo:</b> ' + safeName + '</li>' +
       '</ul>' +
-      '<p>La carta va <b>adjunta</b> a este correo.</p>';
+      '<p><b>Adjunto(s):</b></p><ul>' + listaArchivos + '</ul>';
 
     var r = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -45,7 +54,7 @@ module.exports = async (req, res) => {
         to: [to],
         subject: asunto,
         html: html,
-        attachments: [{ filename: safeName, content: contentBase64 }]
+        attachments: attachments
       })
     });
 
