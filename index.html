@@ -17,8 +17,11 @@
   p.sub{color:var(--gris);font-size:14px;margin-bottom:16px}
   .campo{font-size:12px;color:var(--gris);text-transform:uppercase;letter-spacing:.04em;margin-bottom:3px}
   .val{font-weight:700;font-size:16px;margin-bottom:14px}
-  input[type=file]{width:100%;padding:12px;border:1px dashed var(--naranja);border-radius:10px;background:#FFF8EC;font-size:14px;margin-bottom:14px}
-  .btn{background:var(--naranja);color:#fff;font-weight:700;border:none;border-radius:10px;padding:13px 18px;font-size:15px;cursor:pointer;width:100%;font-family:inherit}
+  .pick{display:inline-block;background:#FFF8EC;border:1px dashed var(--naranja);border-radius:10px;padding:11px 14px;font-size:14px;font-weight:600;color:#9a5208;cursor:pointer;margin-bottom:10px}
+  input[type=file]{display:none}
+  .item{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#F6FBF7;border:1px solid #cfe9d4;border-radius:9px;padding:9px 12px;margin-bottom:8px;font-size:13.5px}
+  .item .x{background:none;border:none;color:#b23b3b;font-size:16px;cursor:pointer;line-height:1;font-weight:700}
+  .btn{background:var(--naranja);color:#fff;font-weight:700;border:none;border-radius:10px;padding:13px 18px;font-size:15px;cursor:pointer;width:100%;font-family:inherit;margin-top:6px}
   .btn:disabled{opacity:.5;cursor:not-allowed}
   .msg{font-size:14px;margin-top:12px;min-height:20px}
   .msg.ok{color:var(--verde);font-weight:700}
@@ -31,13 +34,17 @@
   <div class="wrap">
     <div class="card">
       <h2>Subir carta</h2>
-      <p class="sub">Por favor suba aquí la carta de cambio de contraventor de este comparendo. Es lo único que se requiere.</p>
+      <p class="sub">Suba aquí la carta de cambio de contraventor de este comparendo. Puede agregar varios archivos.</p>
       <div class="campo">Comparendo</div><div class="val" id="comp">—</div>
       <div id="placaBox" style="display:none"><div class="campo">Placa</div><div class="val" id="placa">—</div></div>
-      <input type="file" id="archivo" accept=".pdf,.jpg,.jpeg,.png" multiple>
+
+      <label class="pick" for="archivo">➕ Agregar archivo(s)</label>
+      <input type="file" id="archivo" accept=".pdf,.jpg,.jpeg,.png" multiple onchange="agregar()">
+      <div id="lista"></div>
+
       <button class="btn" id="btn" onclick="enviar()">Enviar carta</button>
       <div class="msg" id="msg"></div>
-      <div class="nota">Puede subir <b>uno o varios</b> archivos (PDF o imagen JPG/PNG). Tamaño total máximo: 3 MB.</div>
+      <div class="nota">Formatos: PDF o imagen (JPG/PNG). Tamaño total máximo: 3 MB. Puede agregar los archivos de a uno o varios a la vez.</div>
     </div>
   </div>
 <script>
@@ -47,6 +54,9 @@
   document.getElementById('comp').textContent = COMP || '(sin número)';
   if (PLACA){ document.getElementById('placaBox').style.display='block'; document.getElementById('placa').textContent = PLACA; }
 
+  var seleccionados = []; // {filename, mime, contentBase64}
+
+  function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
   function setMsg(t, err){ var m=document.getElementById('msg'); m.textContent=t; m.className='msg '+(err?'err':'ok'); }
 
   function leerArchivo(f){
@@ -58,17 +68,34 @@
     });
   }
 
-  function enviar(){
+  function agregar(){
     var inp = document.getElementById('archivo');
-    if(!inp.files || inp.files.length === 0){ setMsg('Elija al menos un archivo.', true); return; }
-    var total = 0; for (var i=0;i<inp.files.length;i++) total += inp.files[i].size;
-    if(total > 3*1024*1024){ setMsg('Los archivos juntos superan 3 MB. Suba menos o comprímalos.', true); return; }
+    var nuevos = Array.prototype.slice.call(inp.files || []);
+    inp.value = ''; // permite volver a elegir (incluso el mismo)
+    if(!nuevos.length) return;
+    Promise.all(nuevos.map(leerArchivo)).then(function(arr){
+      arr.forEach(function(a){ seleccionados.push(a); });
+      pintarLista();
+    }).catch(function(e){ setMsg('Error leyendo archivo: '+e.message, true); });
+  }
+
+  function quitar(i){ seleccionados.splice(i,1); pintarLista(); }
+
+  function pintarLista(){
+    var cont = document.getElementById('lista');
+    cont.innerHTML = seleccionados.map(function(a,i){
+      return '<div class="item"><span>📄 '+esc(a.filename)+'</span><button class="x" onclick="quitar('+i+')" title="Quitar">✕</button></div>';
+    }).join('');
+  }
+
+  function enviar(){
+    if(!seleccionados.length){ setMsg('Agregue al menos un archivo.', true); return; }
+    var totalBytes = seleccionados.reduce(function(s,a){ return s + (a.contentBase64.length * 0.75); }, 0);
+    if(totalBytes > 3*1024*1024){ setMsg('Los archivos juntos superan 3 MB. Quite alguno o comprímalos.', true); return; }
     var btn = document.getElementById('btn'); btn.disabled = true; setMsg('Enviando…', false);
-    Promise.all(Array.prototype.map.call(inp.files, leerArchivo)).then(function(archivos){
-      return fetch('/api/enviar', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ comparendo: COMP, placa: PLACA, archivos: archivos })
-      });
+    fetch('/api/enviar', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ comparendo: COMP, placa: PLACA, archivos: seleccionados })
     }).then(function(r){ return r.json().then(function(j){ return {ok:r.ok, j:j}; }); })
       .then(function(res){
         if(res.ok && res.j && res.j.ok){ setMsg('✅ Enviado. ¡Gracias! Ya puede cerrar esta página.', false); }
