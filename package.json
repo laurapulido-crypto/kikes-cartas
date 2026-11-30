@@ -1,0 +1,6 @@
+{
+  "name": "kikes-cartas-renting",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Página pública para que el renting suba la carta de cambio de contraventor; la reenvía por correo a Kikes."
+}
